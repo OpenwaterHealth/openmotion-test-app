@@ -366,9 +366,10 @@ def _build_procedures() -> list[dict]:
         # unseeded TA (C_min) at the nominal image mean, on the static
         # phantom. Reports only - never writes C_min to the unit. Temporarily
         # widens the EE/OPT safety limits beyond the WI-00015 envelope that
-        # 1.8.2 Release/Debug enforce on pass-through writes, so it needs 1.8.1
-        # or a Factory image that skips that check (console-fw #107); the
-        # script checks before the laser fires. No override: it has no acceptance band to override.
+        # console 1.8.2 enforces on pass-through writes, so the script refuses
+        # 1.8.2 before the laser fires. Every other version is allowed (1.8.1
+        # works, 1.8.3 is expected to), as is the patched 1.8.2 Factory build
+        # (console-fw #107). No override: it has no acceptance band to override.
         _sdk_module_procedure(
             SEEDLESS_CMIN,
             "omotion.scripts.seedless_cmin",

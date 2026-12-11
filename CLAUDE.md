@@ -99,6 +99,19 @@ WI-00015 envelope caps the pulse-width limit at 660 us); it runs on 1.8.1 and
 on a Factory image whose pass-through writes skip that range check
 (console-fw PR #107). The script checks and refuses before the laser. Its reports go to `cmin_out/`, apart from the WI-00015 evidence.
 
+**Service Mode (full self-test)** runs `omotion.scripts.service_mode` (SDK
+`docs/ServiceMode.md`): the one-button service / RMA test. It asks no
+questions: Start, wait about two minutes, read the verdict. It checks the
+console (supplies, power-good signals, every chip on the I2C buses, firmware
+and FPGA versions, temperatures, fans, TEC, FPGA attestation, safety
+monitors), each sensor module (chips, IMU, fan), each camera (power, setup,
+supply rails, temperature) and one 5 s laser scan (frames from every camera,
+laser light seen, trigger counts, laser photodiode). The laser fires; the
+sensor modules must be on the phantom. Nothing is written to the unit. The
+report (HTML to read and print, plus text, CSV and JSON) goes to
+`service_out/`, apart from the WI-00015 evidence; every row has the measured
+value, the allowed range and, for a problem, what to do. No override.
+
 `openwater.spec` asserts at build time that `omotion.scripts` carries the
 `wi15_*` modules — the SDK it packages against must be new enough (they landed
 in openmotion-sdk PR #232, branch `next`). A build against the latest *published*

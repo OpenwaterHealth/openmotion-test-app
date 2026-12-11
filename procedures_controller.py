@@ -114,6 +114,7 @@ _OVERRIDE_MODULE = "omotion.calibration.override"
 SAFETY_CALIBRATION = "Safety Calibration"
 COMMIT_SAFETY_RECORD = "Commit Safety Calibration to Unit"
 SEEDLESS_CMIN = "Seedless C_min (engineering)"
+SERVICE_MODE = "Service Mode (full self-test)"
 
 MAX_LOG_LINES = 5000
 
@@ -376,6 +377,22 @@ def _build_procedures() -> list[dict]:
             [
                 *_operator_prefill_args(),
                 "--output-dir", os.path.join(_PROCEDURE_OUTPUT_ROOT, "cmin_out"),
+            ],
+        ),
+        # Service / RMA self-test, not WI-00015: every electrical and
+        # functional check the unit can make of itself (supplies, chips on
+        # the I2C buses, firmware versions, fans, TEC, cameras, one short
+        # laser scan), written up as a pass/fail report with measured values
+        # and limits. Asks no questions and writes nothing to the unit, so
+        # Start is the only button. Reports go to service_out/, apart from
+        # the WI-00015 evidence. No override: there is nothing to override.
+        _sdk_module_procedure(
+            SERVICE_MODE,
+            "omotion.scripts.service_mode",
+            [
+                *_operator_prefill_args(),
+                "--output-dir",
+                os.path.join(_PROCEDURE_OUTPUT_ROOT, "service_out"),
             ],
         ),
     ]

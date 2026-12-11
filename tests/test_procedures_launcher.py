@@ -293,15 +293,37 @@ def test_registry_uses_package_modules_and_shared_output_dir(monkeypatch):
         "omotion.scripts.wi15_measurement_calibration",
         "procedures.wi15_commit_safety_record",
         "omotion.scripts.seedless_cmin",
+        "omotion.scripts.service_mode",
     ]
+    # WI-00015 evidence shares one folder; the engineering C_min measurement
+    # and the Service Mode reports each keep theirs apart from it.
+    own_folder = {pc.SEEDLESS_CMIN: "cmin_out", pc.SERVICE_MODE: "service_out"}
     for entry in entries:
         i = entry["args"].index("--output-dir")
-        # WI-00015 evidence shares one folder; the engineering C_min
-        # measurement keeps its reports apart from it.
-        folder = ("cmin_out" if entry["name"] == pc.SEEDLESS_CMIN
-                  else "wi15_out")
+        folder = own_folder.get(entry["name"], "wi15_out")
         assert entry["args"][i + 1] == os.path.join(
             pc._PROCEDURE_OUTPUT_ROOT, folder)
+
+
+def test_service_mode_is_one_button(monkeypatch):
+    """Service Mode asks nothing: the launch carries the operator and the
+    report folder, and no flag that would make the script prompt or that
+    another procedure owns (override, fixture)."""
+    monkeypatch.delattr(pc.sys, "frozen", raising=False)
+    monkeypatch.setattr(pc, "_has_module", lambda module: True)
+    monkeypatch.setattr(pc.getpass, "getuser", lambda: "opuser")
+
+    (entry,) = [e for e in pc._build_procedures()
+                if e["name"] == pc.SERVICE_MODE]
+
+    assert entry["args"] == [
+        "-u", "-m", "omotion.scripts.service_mode",
+        "--operator", "opuser",
+        "--output-dir", os.path.join(pc._PROCEDURE_OUTPUT_ROOT, "service_out"),
+    ]
+    assert entry["override"] is False
+    assert entry.get("requires_pass") is None
+    assert pc._override_args(entry, armed=True) == []
 
 
 def test_registry_prefills_the_operator_but_never_the_fixture_id(monkeypatch):
@@ -376,6 +398,7 @@ def test_registry_declares_which_procedures_honour_override(monkeypatch):
         "Measurement Calibration (one sensor)": True,
         "Commit Safety Calibration to Unit": False,
         "Seedless C_min (engineering)": False,
+        "Service Mode (full self-test)": False,
     }
 
 

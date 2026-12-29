@@ -28,6 +28,10 @@ from omotion.GitHubReleases import GitHubReleases
 from motion_singleton import motion_interface
 from histogram_classifier import classify_histogram
 from omotion.config import OW_RESP
+from utils.github_rate_limit import (
+    check_github_rate_limit_exhausted,
+    format_github_rate_limit_error,
+)
 from utils.nvcm_verdict import interpret_boot_probe, interpret_check_blob
 from fpga_laser_config import (
     FpgaModel,
@@ -523,6 +527,11 @@ class _ConsoleFirmwareDownloadThread(QThread):
                     self._filename = wanted[0]
                     break
                 except Exception as exc:
+                    rate_msg = format_github_rate_limit_error(exc)
+                    if rate_msg is not None:
+                        logger.warning(f"Firmware download rate-limited: {rate_msg}")
+                        self.failed.emit(rate_msg)
+                        return
                     last_exc = exc
                     continue
 
@@ -732,14 +741,26 @@ class _BootloaderInstallThread(QThread):
                 release = gh.get_release_by_tag(candidate_tag)
                 break
             except Exception as exc:
+                rate_msg = format_github_rate_limit_error(exc)
+                if rate_msg is not None:
+                    logger.warning(f"Bootloader release lookup rate-limited: {rate_msg}")
+                    raise _BootloaderSourceError(rate_msg) from exc
                 last_exc = exc
         if release is None:
             raise _BootloaderSourceError(
                 f"Release '{self._tag}' not found. ({last_exc})"
             )
 
+        try:
+            assets = gh.get_asset_list(release=release) or []
+        except Exception as exc:
+            rate_msg = format_github_rate_limit_error(exc)
+            if rate_msg is not None:
+                logger.warning(f"Bootloader asset lookup rate-limited: {rate_msg}")
+                raise _BootloaderSourceError(rate_msg) from exc
+            raise
         names = {
-            a.get("name") for a in (gh.get_asset_list(release=release) or [])
+            a.get("name") for a in assets
             if isinstance(a, dict)
         }
         if name not in names:
@@ -749,7 +770,14 @@ class _BootloaderInstallThread(QThread):
             )
 
         self.progress.emit(-1, f"Downloading {name}...")
-        return Path(gh.download_asset(release, name, output_dir=dl_dir))
+        try:
+            return Path(gh.download_asset(release, name, output_dir=dl_dir))
+        except Exception as exc:
+            rate_msg = format_github_rate_limit_error(exc)
+            if rate_msg is not None:
+                logger.warning(f"Bootloader download rate-limited: {rate_msg}")
+                raise _BootloaderSourceError(rate_msg) from exc
+            raise
 
     def run(self):
         if FirmwareUpdater is None:
@@ -1124,6 +1152,10 @@ class _ConsoleFpgaUpdateThread(QThread):
                 release = gh.get_release_by_tag(candidate_tag)
                 break
             except Exception as exc:
+                rate_msg = format_github_rate_limit_error(exc)
+                if rate_msg is not None:
+                    logger.warning(f"FPGA release lookup rate-limited: {rate_msg}")
+                    raise _FpgaSourceError(rate_msg) from exc
                 last_exc = exc
 
         if release is None:
@@ -1378,6 +1410,7 @@ class MOTIONConnector(QObject):
     latestFpgaVersionInfoReceived = pyqtSignal(
         "QVariant"
     )  # {"TA": {...}, "SEED": {...}, "SAFETY": {...}}
+    githubRateLimitExceeded = pyqtSignal(str)
     updateCapStatus = pyqtSignal(str)
 
     # Firmware update signals (download -> confirm -> DFU flash)
@@ -2993,6 +3026,32 @@ class MOTIONConnector(QObject):
         finally:
             self._console_mutex.unlock()
 
+    def _report_github_rate_limit(
+        self,
+        context: str,
+        exc: Exception | None = None,
+        *,
+        check_api: bool = False,
+    ) -> str | None:
+        rate_msg = (
+            format_github_rate_limit_error(exc)
+            if exc is not None
+            else (check_github_rate_limit_exhausted() if check_api else None)
+        )
+        if rate_msg is not None:
+            logger.warning(f"{context}: {rate_msg}")
+            self.githubRateLimitExceeded.emit(rate_msg)
+        return rate_msg
+
+    @staticmethod
+    def _is_empty_version_info(info: object) -> bool:
+        if not isinstance(info, dict):
+            return False
+        latest = info.get("latest")
+        has_latest = isinstance(latest, dict) and bool(latest.get("tag_name"))
+        has_releases = bool(info.get("releases"))
+        return not has_latest and not has_releases
+
     @pyqtSlot()
     def queryConsoleLatestVersionInfo(self):
         """Fetch latest firmware/release info from console module and emit to QML."""
@@ -3003,10 +3062,15 @@ class MOTIONConnector(QObject):
         try:
             info = motion_interface.console.get_latest_version_info()
             logger.info(f"Latest version info: {info}")
+            if self._is_empty_version_info(info):
+                self._report_github_rate_limit(
+                    "queryConsoleLatestVersionInfo", check_api=True
+                )
             # Emit whatever structure the console module returns (QVariant-compatible)
             self.latestVersionInfoReceived.emit(info)
         except Exception as e:
-            logger.error(f"Error querying latest version info: {e}")
+            if self._report_github_rate_limit("queryConsoleLatestVersionInfo", exc=e) is None:
+                logger.error(f"Error querying latest version info: {e}")
         finally:
             self._console_mutex.unlock()
 
@@ -3031,11 +3095,21 @@ class MOTIONConnector(QObject):
                 # sensor modules may expose get_latest_version_info similar to console
                 info = getattr(motion_interface, sensor_tag).get_latest_version_info()
                 logger.info(f"Latest sensor ({sensor_tag}) version info: {info}")
+                if self._is_empty_version_info(info):
+                    self._report_github_rate_limit(
+                        f"querySensorLatestVersionInfo({target})", check_api=True
+                    )
                 self.latestSensorVersionInfoReceived.emit(target, info)
             finally:
                 mutex.unlock()
         except Exception as e:
-            logger.error(f"Error querying sensor latest version info for {target}: {e}")
+            if (
+                self._report_github_rate_limit(
+                    f"querySensorLatestVersionInfo({target})", exc=e
+                )
+                is None
+            ):
+                logger.error(f"Error querying sensor latest version info for {target}: {e}")
 
     @pyqtSlot()
     def queryConsoleLatestFpgaVersionInfo(self):
@@ -3143,7 +3217,13 @@ class MOTIONConnector(QObject):
             self.latestFpgaVersionInfoReceived.emit(payload)
 
         except Exception as e:
-            logger.error(f"Error querying latest FPGA version info: {e}")
+            if (
+                self._report_github_rate_limit(
+                    "queryConsoleLatestFpgaVersionInfo", exc=e
+                )
+                is None
+            ):
+                logger.error(f"Error querying latest FPGA version info: {e}")
             self.latestFpgaVersionInfoReceived.emit(
                 {
                     "TA": {

@@ -531,6 +531,13 @@ Rectangle {
             fwErrorDialog.open()
         }
 
+        function onGithubRateLimitExceeded(message) {
+            if (!fwErrorDialog.opened) {
+                fwErrorDialog.message = message
+                fwErrorDialog.open()
+            }
+        }
+
         function onUserConfigLoaded(tecTrip, optGain, optThresh, eeGain, eeThresh) {
             userConfigLoading = false
             // text is populated via onUserConfigJsonReceived which fires at the same time
